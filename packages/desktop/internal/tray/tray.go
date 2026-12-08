@@ -444,6 +444,13 @@ func (a *App) onReady() {
 	// 局域网访问：切换后重建监听（0.0.0.0 ↔ 127.0.0.1）
 	a.mLAN.Click(func() { a.toggleLAN() })
 	a.mQuit.Click(func() { a.quit() })
+
+	// macOS：systray 初始化时默认不把 NSMenu 挂到状态栏按钮上，
+	// 点击图标会什么都不发生（用户看到「点图标没反应」）。
+	// CreateMenu() 会把菜单真正 attach 到 statusItem，之后点击图标即弹出菜单。
+	if runtime.GOOS == "darwin" {
+		systray.CreateMenu()
+	}
 }
 
 // switchPort 切换监听端口。

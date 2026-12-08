@@ -203,6 +203,15 @@
       background: var(--bg-card); color: var(--text-main); font-weight: 600;
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
     }
+    /* 优选页的二级页签：滚动时固定在顶部，不跟着内容滑走 */
+    .scan-tabs-sticky {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--bg-base);
+      padding: 8px 0 6px;
+      margin: -8px 0 6px;
+    }
 
     /* --------------------------------------------------------------
        主体：页面区（滚动）+ 常驻日志面板
@@ -2688,11 +2697,13 @@
               反代优选 = 导入候选清单 + 隧道体检 → 结果进自定义反代入口池（不进订阅）
             所以配置分开、结果卡共用，避免长成两套骨架。
           -->
-          <div class="subtabs" id="scanTabs">
-            <button type="button" class="active" data-scan-tab="entry">入口优选</button>
-            <button type="button" data-scan-tab="relay">反代优选</button>
-            <button type="button" data-scan-tab="mesh">组网入口</button>
-            <button type="button" data-scan-tab="task">定时优选任务</button>
+          <div class="scan-tabs-sticky">
+            <div class="subtabs" id="scanTabs">
+              <button type="button" class="active" data-scan-tab="entry">入口优选</button>
+              <button type="button" data-scan-tab="relay">反代优选</button>
+              <button type="button" data-scan-tab="mesh">组网入口</button>
+              <button type="button" data-scan-tab="task">定时优选任务</button>
+            </div>
           </div>
 
           <!--
