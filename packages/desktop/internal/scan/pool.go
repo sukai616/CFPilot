@@ -158,6 +158,12 @@ func PoolDir() (string, error) {
 	if override := strings.TrimSpace(os.Getenv("CFPILOT_CONFIG_DIR")); override != "" {
 		return override, nil
 	}
+	// 安卓版通过 CFPILOT_DATA_DIR 注入应用私有目录（见 cmd/cfpilot-android）。
+	// 历史实现只认 CFPILOT_CONFIG_DIR，导致数据源/本地池回落到不可写的 HOME，
+	// 表现为 /api/sources/save 500「无法创建配置目录」。
+	if override := strings.TrimSpace(os.Getenv("CFPILOT_DATA_DIR")); override != "" {
+		return override, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("无法定位用户主目录：%w", err)

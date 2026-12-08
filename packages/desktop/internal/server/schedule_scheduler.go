@@ -152,15 +152,80 @@ func (s *Server) stopScheduleScheduler() {
 }
 
 // runDueTasks 检查并执行所有到期的任务。
+//
+// 到期判定全部基于 schedule.Now()（可被时区覆盖），不能用 time.Now()：
+// 安卓上进程的 time.Local 可能是 UTC，会让「运行时刻」整体偏 8 小时。
 func (s *Server) runDueTasks(ctx context.Context) {
 	tasks := s.scheduleStore().Tasks()
-	now := time.Now()
+	now := schedule.Now()
 	for _, task := range tasks {
-		if !task.IsDue(now) || task.HasRun(now) {
+		if !task.Enabled {
+			continue
+		}
+		if task.HasRun(now) {
+			continue
+		}
+		if !task.IsDue(now) {
+			// 刚错过窗口：记一条日志，避免用户以为「到点了却什么都没发生」。
+			s.logMissedWindow(task, now)
 			continue
 		}
 		s.runScheduledTask(ctx, task)
 	}
+}
+
+// logMissedWindow 在任务刚错过本轮窗口时记录一次提示。
+//
+// ## 判据（缺一不可）
+//
+//  1. 本轮窗口已经结束：now - LastOccurrence >= 窗口长度。
+//     窗口还没结束时任务正在等执行，不能报「错过」。
+//  2. 那次窗口在**任务创建之后**：任务创建于 12-08，就不该报「错过 12-06」——
+//     那时任务还不存在（这是把运行时刻改到未来时误报的根因）。
+//  3. 这一轮确实没跑：LastRunAt < 该轮运行时刻。
+//  4. 同一轮只报一次：用 LastMessage 存标记去重，否则每分钟刷一行。
+func (s *Server) logMissedWindow(task schedule.Task, now time.Time) {
+	last := task.LastOccurrence(now)
+	if last.IsZero() {
+		return
+	}
+	// 1. 窗口还没结束 → 现在正是该跑的时候，不是错过。
+	if now.Sub(last) < schedule.ConflictWindowMin*time.Minute {
+		return
+	}
+	// 2. 那一轮早于任务创建 → 任务当时还不存在，不算错过。
+	if last.Before(time.UnixMilli(task.CreatedAt)) {
+		return
+	}
+	// 3. 这一轮已经跑过。
+	if task.LastRunAt >= last.UnixMilli() {
+		return
+	}
+	// 4. 同一轮只提示一次。
+	marker := "错过 " + last.Format("01-02 15:04") + " 的运行窗口"
+	if task.LastMessage == marker {
+		return
+	}
+	s.logLevel(fmt.Sprintf(
+		"定时优选「%s」%s（窗口 %d 分钟）—— 手机后台被冻结或当时服务未运行；下次运行 %s",
+		task.Name, marker, schedule.ConflictWindowMin,
+		task.NextOccurrence(now).Format("01-02 15:04")), "warn")
+	st := s.scheduleStore()
+	_ = st.UpdateTasks(func(tasks []schedule.Task) []schedule.Task {
+		for i := range tasks {
+			if tasks[i].ID != task.ID {
+				continue
+			}
+			tasks[i].LastMessage = marker
+			tasks[i].LastStatus = schedule.StatusSkipped
+			tasks[i].UpdatedAt = schedule.NowMS()
+		}
+		return tasks
+	})
+	s.publishTaskStatus(task, schedule.StatusSkipped, marker, 0)
+	notifySchedule(ScheduleEvent{
+		Type: "skipped", Task: task.Name, TaskID: task.ID, Message: marker,
+	})
 }
 
 // runScheduledTask 执行单个任务。
@@ -174,12 +239,21 @@ func (s *Server) runScheduledTask(ctx context.Context, task schedule.Task) {
 	}
 	defer func() { s.sched.end(nil) }()
 
+	startedAt := time.Now()
+	notifySchedule(ScheduleEvent{
+		Type: "start", Task: task.Name, TaskID: task.ID, Message: "开始执行",
+	})
+
 	runCtx, cancel := context.WithTimeout(ctx, schedMaxRun)
 	defer cancel()
 
 	summary, entries, host, note, err := s.executeScheduledTask(runCtx, task)
 	if err != nil {
 		s.finishScheduledTask(task, schedule.StatusFailed, err.Error(), 0, "")
+		notifySchedule(ScheduleEvent{
+			Type: "fail", Task: task.Name, TaskID: task.ID,
+			Message: err.Error(), DurationMs: time.Since(startedAt).Milliseconds(),
+		})
 		return
 	}
 	status, message := schedule.StatusOK, ""
@@ -207,6 +281,15 @@ func (s *Server) runScheduledTask(ctx context.Context, task schedule.Task) {
 		}
 	}
 	s.finishScheduledTask(task, status, message, len(entries), host)
+	eventType := "done"
+	if status != schedule.StatusOK && status != schedule.StatusRelaxed {
+		eventType = "fail"
+	}
+	notifySchedule(ScheduleEvent{
+		Type: eventType, Task: task.Name, TaskID: task.ID,
+		Message: message, Count: len(entries),
+		DurationMs: time.Since(startedAt).Milliseconds(),
+	})
 }
 
 // executeScheduledTask 跑一轮优选并把结果写进本地池。
@@ -343,6 +426,10 @@ func (s *Server) executeScheduledTask(ctx context.Context, task schedule.Task) (
 				msg = fmt.Sprintf("%s（%d/%d）", p.Message, p.Done, p.Total)
 			}
 			s.logf(msg)
+			notifySchedule(ScheduleEvent{
+				Type: "progress", Task: task.Name, TaskID: task.ID,
+				Message: msg, Percent: scheduleProgressPercent(p),
+			})
 		},
 	})
 	if err != nil {
