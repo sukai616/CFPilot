@@ -27,6 +27,20 @@ object NativeBridge {
      */
     external fun nativeStart(dataDir: String): String
 
+    /**
+     * 设置本地时区（必须在 [nativeStart] 之前调用）。
+     *
+     * ⚠️ 为什么需要它：安卓（尤其华为等 ROM）的 /system/usr/share/zoneinfo 下
+     * 只有打包的 tzdata 文件、没有按城市命名的目录树，Go 的
+     * time.LoadLocation 会失败、time.Local 退回 UTC ——
+     * 于是「运行时刻 09:18」被当成 UTC（= 北京时间 17:18），
+     * 定时任务永远进不了 30 分钟窗口，表现为「到点了却什么都没发生」。
+     *
+     * @param offsetMinutes 当前 UTC 偏移（东正西负，北京 = 480）
+     * @param name 时区显示名（如 Asia/Shanghai）
+     */
+    external fun nativeSetTimezone(offsetMinutes: Int, name: String)
+
     /** 停止本地服务。 */
     external fun nativeStop()
 }

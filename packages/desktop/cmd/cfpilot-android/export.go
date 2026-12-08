@@ -45,7 +45,11 @@ package main
 */
 import "C"
 
-import "unsafe"
+import (
+	"unsafe"
+
+	"github.com/xmwengxing/cfpilot/packages/desktop/internal/schedule"
+)
 
 // Java_com_xmwengxing_cfpilot_NativeBridge_nativeStart 启动本地服务。
 //
@@ -59,6 +63,9 @@ func Java_com_xmwengxing_cfpilot_NativeBridge_nativeStart(
 	dataDir unsafe.Pointer,
 ) unsafe.Pointer {
 	_ = clazz
+
+	// 记录 JavaVM：后续 Go 调度器要从任意线程回调 Java 通知栏。
+	SaveJavaVM(env)
 
 	dir := readJavaString(env, dataDir)
 	defer freeCString(dir)
@@ -79,4 +86,27 @@ func Java_com_xmwengxing_cfpilot_NativeBridge_nativeStop(
 	_ = env
 	_ = clazz
 	stopServer()
+}
+
+// Java_com_xmwengxing_cfpilot_NativeBridge_nativeSetTimezone 设置本地时区。
+//
+// 安卓（尤其华为等 ROM）的 /system/usr/share/zoneinfo 下没有按城市命名的
+// 目录树，Go 的 time.LoadLocation 会失败、time.Local 退回 UTC ——
+// 于是「运行时刻 09:18」被当成 UTC，定时任务永远进不了窗口。
+//
+// Java 侧从系统取当前 UTC 偏移（分钟）传进来，Go 用 FixedZone 建时区。
+//
+//export Java_com_xmwengxing_cfpilot_NativeBridge_nativeSetTimezone
+func Java_com_xmwengxing_cfpilot_NativeBridge_nativeSetTimezone(
+	env unsafe.Pointer,
+	clazz unsafe.Pointer,
+	offsetMinutes int32,
+	name unsafe.Pointer,
+) {
+	_ = clazz
+
+	zoneName := readJavaString(env, name)
+	defer freeCString(zoneName)
+
+	schedule.SetTimezone(int(offsetMinutes), C.GoString(zoneName))
 }

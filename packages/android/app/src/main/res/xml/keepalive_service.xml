@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  保活用的无障碍服务配置。
+
+  ⚠️ 能力声明刻意压到最低：
+    - 只订阅 TYPE_WINDOW_STATE_CHANGED（最轻的一种事件）
+    - **不声明** canRetrieveWindowContent / flagRetrieveInteractiveWindows
+      → 本服务在系统层面就**没有读取屏幕内容的能力**
+    - 不声明按键过滤、不声明手势能力
+
+  这样用户在「无障碍」里开启时，系统提示的是最低限度权限，
+  而实际用途只是让系统把本进程标记为 persistent（不被回收）。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/keepalive_description"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRetrieveWindowContent="false"
+    android:notificationTimeout="100" />

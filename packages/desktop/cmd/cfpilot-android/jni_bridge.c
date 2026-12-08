@@ -79,3 +79,78 @@ char *cf_read_jstring(JNIEnv *env, void *obj) {
     }
     return out;
 }
+
+/* ------------------------------------------------------------------ */
+/* Go → Java 回调（定时任务通知）                                      */
+/* ------------------------------------------------------------------ */
+
+/* 保存 JavaVM：JNI 方法带的是 JNIEnv，不能跨线程用；跨线程回调要 JavaVM。 */
+static JavaVM *g_java_vm = NULL;
+
+/*
+ * 缓存 ScheduleNotifier 的**全局引用**与 onEvent 方法 id。
+ *
+ * ⚠️ 为什么不能每次都 FindClass：
+ * 从 AttachCurrentThread 挂上来的原生线程，其 ClassLoader 是**系统 ClassLoader**，
+ * FindClass 只在「应用自己的类加载器」里找 —— 结果是 ClassNotFoundException，
+ * 回调静默失败（通知永远没有进度）。所以在 nativeStart 那次调用里
+ * （此时线程由 JVM 带着应用 ClassLoader 进入）就把 jclass 存成全局引用。
+ */
+static jclass g_notifier_cls = NULL;
+static jmethodID g_notifier_mid = NULL;
+
+void cf_save_java_vm(JNIEnv *env) {
+    if (env == NULL) {
+        return;
+    }
+    (*env)->GetJavaVM(env, &g_java_vm);
+
+    if (g_notifier_cls == NULL) {
+        jclass local = (*env)->FindClass(env, "com/xmwengxing/cfpilot/ScheduleNotifier");
+        if (local != NULL) {
+            g_notifier_cls = (jclass)(*env)->NewGlobalRef(env, local);
+            (*env)->DeleteLocalRef(env, local);
+        }
+    }
+    if (g_notifier_cls != NULL && g_notifier_mid == NULL) {
+        g_notifier_mid = (*env)->GetStaticMethodID(
+            env, g_notifier_cls, "onEvent", "(Ljava/lang/String;)V");
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+}
+
+/*
+ * cf_notify_schedule：把一行 JSON 交给 Java 的 ScheduleNotifier.onEvent(String)。
+ *
+ * 可能从任意 Go goroutine 线程调用：先 GetEnv，贴不上就 AttachCurrentThread。
+ * 异常一律清掉，绝不让 Java 侧异常穿透回 Go。
+ */
+void cf_notify_schedule(const char *json) {
+    if (g_java_vm == NULL || json == NULL) {
+        return;
+    }
+    if (g_notifier_cls == NULL || g_notifier_mid == NULL) {
+        return;
+    }
+    JNIEnv *env = NULL;
+    int attached = 0;
+    if ((*g_java_vm)->GetEnv(g_java_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if ((*g_java_vm)->AttachCurrentThread(g_java_vm, (JNIEnv **)&env, NULL) != JNI_OK) {
+            return;
+        }
+        attached = 1;
+    }
+    jstring s = (*env)->NewStringUTF(env, json);
+    if (s != NULL) {
+        (*env)->CallStaticVoidMethod(env, g_notifier_cls, g_notifier_mid, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+    if (attached) {
+        (*g_java_vm)->DetachCurrentThread(g_java_vm);
+    }
+}

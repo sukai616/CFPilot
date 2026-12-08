@@ -1,6 +1,7 @@
 package com.xmwengxing.cfpilot
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -70,6 +71,41 @@ class MainActivity : AppCompatActivity() {
         requestNotificationPermissionIfNeeded()
         startService(Intent(this, ServerService::class.java))
         waitForServer()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hideFromRecents()
+    }
+
+    /**
+     * 从最近任务列表隐藏（运行时强制）。
+     *
+     * ## 为什么 Manifest 的 excludeFromRecents 不够
+     *
+     * 实测华为/鸿蒙会忽略该属性，仍把任务塞进 recents（`Recent #0` 里能看到）。
+     * 公开 API 里唯一可靠的手段是 `ActivityManager.AppTask`：
+     * 拿到当前任务后调用 `setExcludeFromRecents(true)`，这是**运行时**生效的。
+     *
+     * ## 注意
+     *
+     * 必须在任务已创建后调用（onResume 之后才拿得到 AppTask）。
+     */
+    private fun hideFromRecents() {
+        try {
+            val am = getSystemService(ActivityManager::class.java) ?: return
+            val tasks = am.appTasks
+            if (tasks.isNullOrEmpty()) return
+            for (t in tasks) {
+                // 只处理属于本 Activity 的任务
+                val base = t.taskInfo?.baseIntent?.component?.packageName
+                if (base == packageName) {
+                    t.setExcludeFromRecents(true)
+                }
+            }
+        } catch (e: Throwable) {
+            // 某些 ROM 会限制 AppTask 访问，失败不影响主流程。
+        }
     }
 
     /**
