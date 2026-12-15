@@ -31,10 +31,39 @@ package main
 //    在 Go 侧直接写 C.jstring 会因为「这边是指针、那边是值」而编译不过。
 void *cf_new_jstring(JNIEnv *env, const char *s);
 char *cf_read_jstring(JNIEnv *env, void *obj);
+
+// Go → Java 通知回调（jni_bridge.c）。
+void cf_save_java_vm(JNIEnv *env);
+void cf_notify_schedule(const char *json);
 */
 import "C"
 
-import "unsafe"
+import (
+	"unsafe"
+
+	"github.com/xmwengxing/cfpilot/packages/desktop/internal/server"
+)
+
+func init() {
+	// 安卓端把定时任务事件接到 Java 通知栏。
+	// 桌面版不注册（托盘自己处理进度），所以只在 jnilib 构建里挂。
+	server.SetScheduleNotifier(func(ev server.ScheduleEvent) {
+		NotifyScheduleJSON(ev.JSON())
+	})
+}
+
+// SaveJavaVM 记录 JNI 的 JavaVM，供后续跨线程回调 Java 使用。
+func SaveJavaVM(envPtr unsafe.Pointer) {
+	env := (*C.JNIEnv)(envPtr)
+	C.cf_save_java_vm(env)
+}
+
+// NotifyScheduleJSON 把事件 JSON 交给 Java 的 ScheduleNotifier.onEvent。
+func NotifyScheduleJSON(json string) {
+	cs := C.CString(json)
+	defer C.free(unsafe.Pointer(cs))
+	C.cf_notify_schedule(cs)
+}
 
 // newJavaString 把 C 字符串转成 jstring（JVM 管的引用，调用方不释放）。
 func newJavaString(envPtr unsafe.Pointer, s *C.char) unsafe.Pointer {
