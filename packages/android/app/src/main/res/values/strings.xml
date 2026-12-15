@@ -4,4 +4,9 @@
     <string name="notification_title">CFPilot 本地服务运行中</string>
     <string name="notification_channel">服务状态</string>
     <string name="notification_channel_desc">显示本地服务是否在运行</string>
+    <!--
+      无障碍服务说明：必须写清「不读取屏幕内容」，否则用户会以为本应用在监视屏幕。
+      这段文字会显示在 系统设置 → 无障碍 → CFPilot 的说明里。
+    -->
+    <string name="keepalive_description">让 CFPilot 的本地服务保持后台运行，以便定时优选任务按时执行。本服务不读取屏幕内容、不执行任何操作。</string>
 </resources>
