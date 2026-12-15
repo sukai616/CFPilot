@@ -35,7 +35,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,17 +58,11 @@ const bootCookieTTL = 10 * time.Minute
 
 // allowScheduledTasks 本平台是否提供「定时优选任务」。
 //
-// ## 为什么安卓上不做
-//
-// 安卓系统随时可能冻结/回收后台进程（Doze / App Standby），
-// 「到点自动跑一轮」在手机上**不可靠** —— 任务可能延后很久甚至不跑。
-//
-// 定时优选交给**常驻的容器形态**做（NAS / 小主机），两边分工明确：
-//   - 手机 / 桌面：现在跑一次
-//   - 容器：按周期自动跑
-//
-// 桌面上照常提供 ✓
-const allowScheduledTasks = runtime.GOOS != "android"
+// 原始实现按 runtime.GOOS 关闭安卓端（Doze / App Standby 不可靠）。
+// 本地构建版按用户要求强制开启：调度器随服务启动，界面显示任务页。
+// 后台可靠性靠前台服务 + 电池优化白名单（可选 ADB 命令）兜底，
+// 任务仍可能被系统延迟或跳过 —— 这一点在首次进入任务页时提示用户。
+const allowScheduledTasks = true
 
 // Server 是本地服务实例。
 type Server struct {
