@@ -19,7 +19,7 @@ extern void cfpShellCommandFromJS(char* raw);
 
 static NSString* const kCFPCommandHandlerName = @"cfpilotShellCommand";
 
-@interface CFPanelHost : NSObject <NSWindowDelegate, WKScriptMessageHandler>
+@interface CFPanelHost : NSObject <NSWindowDelegate, WKScriptMessageHandler, WKUIDelegate>
 @property(nonatomic, strong) NSWindow* window;
 @property(nonatomic, strong) WKWebView* webView;
 @end
@@ -61,6 +61,46 @@ static NSString* const kCFPCommandHandlerName = @"cfpilotShellCommand";
     return;
   }
   cfpShellCommandFromJS((char*)[(NSString*)body UTF8String]);
+}
+
+// JS confirm()/alert() 的宿主弹窗。
+// WKWebView 不会自己显示 JavaScript 的 confirm/alert —— 必须由 UIDelegate 实现；
+// 缺了它 confirm() 会直接返回 false，页面上所有「确认后删除」的操作都会静默失败。
+- (void)webView:(WKWebView*)webView
+    runJavaScriptAlertPanelWithMessage:(NSString*)message
+                  initiatedByFrame:(WKFrameInfo*)frame
+                 completionHandler:(void (^)(void))completionHandler {
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = message ?: @"";
+  [alert addButtonWithTitle:@"确定"];
+  if (self.window != nil && [self.window isVisible]) {
+    [alert beginSheetModalForWindow:self.window
+                 completionHandler:^(NSModalResponse returnCode) {
+                   completionHandler();
+                 }];
+  } else {
+    [alert runModal];
+    completionHandler();
+  }
+}
+
+- (void)webView:(WKWebView*)webView
+    runJavaScriptConfirmPanelWithMessage:(NSString*)message
+                      initiatedByFrame:(WKFrameInfo*)frame
+                     completionHandler:(void (^)(BOOL result))completionHandler {
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = message ?: @"";
+  [alert addButtonWithTitle:@"确定"];
+  [alert addButtonWithTitle:@"取消"];
+  if (self.window != nil && [self.window isVisible]) {
+    [alert beginSheetModalForWindow:self.window
+                 completionHandler:^(NSModalResponse returnCode) {
+                   completionHandler(returnCode == NSAlertFirstButtonReturn);
+                 }];
+  } else {
+    NSModalResponse resp = [alert runModal];
+    completionHandler(resp == NSAlertFirstButtonReturn);
+  }
 }
 
 // 拆掉消息处理器与视图，准备释放。
@@ -230,6 +270,7 @@ bool cfpShellCreate(const char* title, const char* url, const char* script, doub
 
   host.window = window;
   host.webView = webView;
+  webView.UIDelegate = host;
   gHost = host;
 
   // 红点隐藏后靠「应用被激活」唤回窗口，见 applicationDidBecomeActive:。
